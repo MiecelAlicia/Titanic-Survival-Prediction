@@ -1,0 +1,134 @@
+---
+title: "Mini Project Titanic - Group 3"
+output: html_document
+date: "2024-12-07"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(rjags)
+library(loo)
+library(coda)
+```
+
+### Read Dataset
+
+```{r}
+titanic <- read.csv('titanic.csv')
+titanic
+```
+
+```{r}
+titanic_clean <- na.omit(titanic)
+```
+
+```{r}
+titanic_clean$Sex <- ifelse(titanic_clean$Sex == "male", 1, 0)
+```
+
+### Choose Target Variable - Co-variate Variables
+
+```{r}
+Y <- titanic_clean$Survived
+X <- scale(titanic_clean[, c("Age", "Fare", "Pclass", "Sex")])
+
+head(titanic_clean)
+```
+
+### Model 1 - Logistic Regression [Uninformative Prior]
+
+```{r}
+# Model 1: Prior tidak informatif
+mod1 <- textConnection("model{
+  for(i in 1:n){
+    Y[i] ~ dbern(pi[i])  # Likelihood Bernoulli
+    pi[i] <- 1 / (1 + exp(- (beta[1] + X[i,1]*beta[2] + X[i,2]*beta[3] + 
+                             X[i,3]*beta[4] + X[i,4]*beta[5])))  # Fungsi logistik langsung
+  }
+  
+  # Prior tidak informatif untuk beta
+  for(j in 1:5){
+    beta[j] ~ dnorm(0, 0.01)  # Normal prior (tidak informatif)
+  }
+}")
+
+# Data untuk model 1
+data1 <- list(Y = Y, X = X, n = length(Y))
+
+# Menjalankan model
+model1 <- jags.model(mod1, data = data1, n.chains = 2, quiet = TRUE, n.adapt = 500)
+
+# Burn-in phase
+update(model1, 1000)
+
+# Mengambil sampel
+samps1 <- coda.samples(model1, variable.names = c("beta"), n.iter = 5000)
+summary(samps1)
+plot(samps1)
+```
+
+### Model 2 - Logistic Regression [Informative Priors]
+
+```{r}
+# Model 2: Prior informatif
+mod2 <- textConnection("model{
+  for(i in 1:n){
+    Y[i] ~ dbern(pi[i])  # Likelihood Bernoulli
+    pi[i] <- 1 / (1 + exp(- (beta[1] + X[i,1]*beta[2] + X[i,2]*beta[3] + 
+                             X[i,3]*beta[4] + X[i,4]*beta[5])))  # Fungsi logistik langsung
+  }
+  
+  # Prior informatif untuk beta
+  for(j in 1:5){
+    beta[j] ~ dnorm(0, 0.1)  # Normal prior (informatif)
+  }
+}")
+
+# Data untuk model 2
+data2 <- list(Y = Y, X = X, n = length(Y))
+
+# Menjalankan model
+model2 <- jags.model(mod2, data = data2, n.chains = 2, quiet = TRUE, n.adapt = 500)
+
+# Burn-in phase
+update(model2, 1000)
+
+# Mengambil sampel
+samps2 <- coda.samples(model2, variable.names = c("beta"), n.iter = 5000)
+summary(samps2)
+plot(samps2)
+```
+
+### Check Convergence
+
+```{r}
+gelman.diag(samps1)
+gelman.diag(samps2)
+```
+
+### Model Comparison Using Bayes' Factor - DIC & WAIC
+
+```{r}
+# WAIC dan LOO untuk Model 1 dan Model 2
+library(loo)
+
+loglik1 <- extract_log_lik(model1)  # Log-likelihood untuk Model 1
+loglik2 <- extract_log_lik(model2)  # Log-likelihood untuk Model 2
+
+waic1 <- waic(loglik1)
+waic2 <- waic(loglik2)
+
+loo1 <- loo(loglik1)
+loo2 <- loo(loglik2)
+
+# Perbandingan hasil WAIC/LOO
+print(waic1)
+print(waic2)
+compare(loo1, loo2)
+
+# (Opsional) Bayes Factor
+# Jika prior posterior tersedia, hitung Bayes Factor (pendekatan Savage-Dickey)
+```
